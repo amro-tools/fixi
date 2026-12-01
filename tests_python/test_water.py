@@ -11,7 +11,7 @@ def check(atoms):
         fixi_constraint.fixi_pairs,
         atoms.get_positions(),
         atoms.get_velocities(),
-        atoms.cell.cellpar()[:3],
+        atoms.cell.array,
         atoms.get_pbc(),
     )
 

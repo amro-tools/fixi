@@ -24,10 +24,9 @@ bool check_bucket( const std::vector<Fixi::FixedBondLengthPair> & bucket )
             {
                 return false;
             }
-            return true;
         }
     }
-    return false;
+    return true;
 }
 
 TEST_CASE( "Test pairs are correctly sorted into buckets", "[PairsInBuckets]" )

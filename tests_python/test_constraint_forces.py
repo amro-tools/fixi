@@ -7,6 +7,7 @@ import numpy as np
 import numpy.typing as npt
 from pyfixi.constraints import FixBondLengths
 from ase.calculators.lj import LennardJones
+import pytest
 
 
 def velocity_verlet_step(
@@ -34,7 +35,7 @@ def check(atoms):
         fixi_constraint.fixi_pairs,
         atoms.get_positions(),
         atoms.get_velocities(),
-        atoms.cell.cellpar()[:3],
+        atoms.cell.array,
         atoms.get_pbc(),
     )
 
@@ -46,7 +47,7 @@ def run(atoms):
     atoms_copy = atoms.copy()
     atoms_copy.calc = atoms.calc
 
-    DT = 1
+    DT = 0.5
     fixi_constraint = atoms._get_constraints()[0]
 
     # Apply the constraint and calculate the constraint forces using fixi
@@ -70,8 +71,9 @@ def run(atoms):
 
     scaled_virial = np.trace(fixi_constraint.rattle.get_scaled_virial())
     virial = np.trace(fixi_constraint.get_virial(DT))
+    assert virial == pytest.approx(scaled_virial / DT**2)
 
-    constraint_forces = fixi_constraint.rattle.get_constraint_forces(len(atoms))
+    constraint_forces = fixi_constraint.get_constraint_forces(len(atoms), DT)
     adjusted_positions_constrained = atoms.get_positions()
 
     print(f"{unadjusted_positions=}")

@@ -28,7 +28,7 @@ jobs:
     - name: Compile with meson
       shell: micromamba-shell {0}
       run: |
-        meson setup build --buildtype release
+        meson setup build --buildtype release -Dtests=enabled
         meson compile -C build
 
     - name: Test with meson

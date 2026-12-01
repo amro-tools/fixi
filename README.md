@@ -33,7 +33,7 @@ After you have activated the environment it shoudl be possible to install fixi w
 We use `meson` as the build system: 
 
 ```bash
-meson setup build
+meson setup build -Dtests=enabled
 meson compile -C build
 ```
 
@@ -58,10 +58,10 @@ pip install git+https://github.com/amro-tools/fixi.git@main
 
 ## Usage
 
-`fixi.FixBondLengths` is a drop-in replacement for `ase.constraints.FixBondLengths`:
+`pyfixi.FixBondLengths` is a drop-in replacement for `ase.constraints.FixBondLengths`:
 
 ```python
-from pyfixi.constraints import FixBondLengths
+from pyfixi import FixBondLengths
 from ase import Atoms
 # ...
 
@@ -71,10 +71,24 @@ atoms.set_constraint( FixBondLengths( [ [0,1], [0,2], [1,2] ], tolerance=1e-5) )
 ```
 The `tolerance` and `maxiter` are optional, with default values equal to `1e-13` and `500`, respectively. 
 
+After a constrained position update, the physical constraint force and pair
+virial can be obtained with `constraint.get_constraint_forces(len(atoms), dt)`
+and `constraint.get_virial(dt)`.  `dt` must use ASE's internal time units.
+
 The number of threads is controlled via the `OMP_NUM_THREADS` environment variable, e.g:
 ```bash
 export OMP_NUM_THREADS=2
 ```
+
+To measure OpenMP scaling directly, run:
+
+```bash
+OMP_PROC_BIND=close OMP_PLACES=cores \
+    python benchmarks/openmp_scaling.py --pairs 100000 --threads 1 2 4 8
+```
+
+The benchmark times position and velocity constraints separately and reports
+runtime, speedup, parallel efficiency, and constrained-pair sweeps per second.
 
 ## Known bugs
 

@@ -45,7 +45,13 @@ tests = [
 test_inc = []
 test_inc += inc
 
-Catch2 = dependency('Catch2', method : 'cmake', modules : ['Catch2::Catch2WithMain', 'Catch2::Catch2'], required : false)
+test_option = get_option('tests')
+Catch2 = dependency(
+  'Catch2',
+  method : 'cmake',
+  modules : ['Catch2::Catch2WithMain', 'Catch2::Catch2'],
+  required : test_option
+)
 
 if Catch2.found()
   foreach t : tests
@@ -56,6 +62,8 @@ if Catch2.found()
     )
     test(t.get(0), exe, workdir : meson.project_source_root())
   endforeach
+elif test_option.auto()
+  warning('Catch2 was not found; native tests are disabled. Use -Dtests=enabled to require them.')
 endif
 
 # Python module
@@ -95,4 +103,3 @@ py.install_sources([
   pure: false, # install next to compiled extension
   subdir: 'pyfixi/'
 )
-

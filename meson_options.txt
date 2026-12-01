@@ -1,0 +1,6 @@
+option(
+  'tests',
+  type: 'feature',
+  value: 'auto',
+  description: 'Build native Catch2 tests (enabled makes Catch2 mandatory)'
+)
