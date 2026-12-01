@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstddef>
 
 #ifdef _OPENMP
@@ -21,6 +22,26 @@ inline int get_num_threads()
     return omp_get_max_threads();
 #endif
     return 1;
+}
+
+/** Apply cb to [0, n_max) and return the largest result.
+ *
+ * OpenMP's built-in maximum reduction combines thread-local values directly.
+ * In particular, it avoids sending every thread through the critical section
+ * used by the fully generic transform_reduce below.
+ */
+template<typename CallbackT>
+double transform_max( size_t n_max, const CallbackT & cb )
+{
+    double result = 0.0;
+
+#pragma omp parallel for reduction( max : result )
+    for( size_t m = 0; m < n_max; m++ )
+    {
+        result = std::max( result, cb( m ) );
+    }
+
+    return result;
 }
 
 // We define the reduction ourselves here (instead of declaring a custom omp reduction), because

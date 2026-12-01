@@ -3,6 +3,7 @@
 #include <fixi/buckets.hpp>
 #include <fixi/defines.hpp>
 #include <fixi/utils.hpp>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -13,6 +14,7 @@ class Rattle
 {
     const std::vector<FixedBondLengthPair> pairs{};
     const std::vector<std::vector<FixedBondLengthPair>> buckets{};
+    int max_atom_index{ -1 };
 
     std::vector<std::vector<double>> pairwise_hg_ij{};
     std::vector<std::vector<Vector3>> pairwise_constraint_forces{};
@@ -72,15 +74,11 @@ class Rattle
 
     void validate_configuration() const
     {
-        if( maxiter <= 0 )
-        {
-            throw std::invalid_argument( "maxiter must be positive." );
-        }
-        if( !std::isfinite( tolerance ) || tolerance < 0.0 )
-        {
-            throw std::invalid_argument( "tolerance must be finite and non-negative." );
-        }
+        validate_solver_parameters();
 
+        // The constrained-pair topology is immutable, so these checks only need to run when
+        // the Rattle object is constructed.  Repeating them for every MD step would add a
+        // serial O(number of constraints) prefix to otherwise parallel work.
         for( const auto & pair : pairs )
         {
             if( pair.i == pair.j )
@@ -98,7 +96,19 @@ class Rattle
         }
     }
 
-    void validate_state(
+    void validate_solver_parameters() const
+    {
+        if( maxiter <= 0 )
+        {
+            throw std::invalid_argument( "maxiter must be positive." );
+        }
+        if( !std::isfinite( tolerance ) || tolerance < 0.0 )
+        {
+            throw std::invalid_argument( "tolerance must be finite and non-negative." );
+        }
+    }
+
+    void validate_state_shapes(
         const Eigen::Ref<Vectorfield> reference_positions, const Eigen::Ref<Vectorfield> adjusted_values,
         const Eigen::Ref<Scalarfield> masses ) const
     {
@@ -111,17 +121,12 @@ class Rattle
             throw std::invalid_argument( "Position and velocity arrays must have shape (n_atoms, 3)." );
         }
 
-        for( const auto & pair : pairs )
+        // Pair indices are immutable and were validated by the constructor.  Keeping the
+        // largest one lets the hot adjustment path validate array bounds in constant time
+        // instead of scanning every constraint before doing the parallel work.
+        if( max_atom_index >= reference_positions.rows() )
         {
-            if( pair.i >= reference_positions.rows() || pair.j >= reference_positions.rows() )
-            {
-                throw std::out_of_range( "Constraint atom index is outside the supplied arrays." );
-            }
-            if( !std::isfinite( masses[pair.i] ) || !std::isfinite( masses[pair.j] ) || masses[pair.i] <= 0.0
-                || masses[pair.j] <= 0.0 )
-            {
-                throw std::invalid_argument( "Constrained atoms must have finite, positive masses." );
-            }
+            throw std::out_of_range( "Constraint atom index is outside the supplied arrays." );
         }
     }
 
@@ -133,6 +138,11 @@ public:
             : pairs( pairs ), buckets( bucket_sorter( pairs ) ), maxiter( maxiter ), tolerance( tolerance )
     {
         validate_configuration();
+
+        for( const auto & pair : pairs )
+        {
+            max_atom_index = std::max( max_atom_index, std::max( pair.i, pair.j ) );
+        }
 
         pairwise_hg_ij.resize( buckets.size() );
         pairwise_constraint_forces.resize( buckets.size() );
@@ -211,23 +221,11 @@ public:
         const Eigen::Ref<Vectorfield> reference_positions, Eigen::Ref<Vectorfield> adjusted_positions,
         const Eigen::Ref<Scalarfield> masses, const Matrix3 & cell, const std::array<bool, 3> & pbc )
     {
-        validate_configuration();
-        validate_state( reference_positions, adjusted_positions, masses );
+        validate_solver_parameters();
+        validate_state_shapes( reference_positions, adjusted_positions, masses );
         iteration = 0;
         scaled_virial.setZero();
-
-        // reset the pairwise_hg_ij to zero
-        for( int idx_bucket = 0; idx_bucket < buckets.size(); idx_bucket++ )
-        {
-            const auto & bucket      = buckets[idx_bucket];
-            const int n_pairs_bucket = bucket.size();
-#pragma omp parallel for
-            for( int idx_pair = 0; idx_pair < n_pairs_bucket; idx_pair++ )
-            {
-                pairwise_hg_ij[idx_bucket][idx_pair] = 0;
-                pairwise_constraint_forces[idx_bucket][idx_pair].setZero();
-            }
-        }
+        std::atomic<bool> invalid_mass{ false };
 
         for( int current_iteration = 0; current_iteration < maxiter; ++current_iteration )
         {
@@ -240,11 +238,29 @@ public:
                 auto cb = [&]( int idx_pair ) {
                     const auto & pair = bucket[idx_pair];
 
+                    // Reset per-pair state as part of the first correction pass.  Keeping the
+                    // reset in the same parallel traversal avoids a separate O(number of
+                    // constraints) memory pass and a separate OpenMP region on every MD step.
+                    if( current_iteration == 0 )
+                    {
+                        pairwise_hg_ij[idx_bucket][idx_pair] = 0.0;
+                        pairwise_constraint_forces[idx_bucket][idx_pair].setZero();
+                    }
+
                     const int i      = pair.i;
                     const int j      = pair.j;
                     const double mi  = masses[i];
                     const double mj  = masses[j];
                     const double dij = pair.dij; // desired constrained bond length
+
+                    // Masses can change between calls, so they cannot be checked by the
+                    // constructor.  Check them inside the existing parallel constraint pass
+                    // rather than adding a serial O(number of constraints) validation pass.
+                    if( !std::isfinite( mi ) || !std::isfinite( mj ) || mi <= 0.0 || mj <= 0.0 )
+                    {
+                        invalid_mass.store( true, std::memory_order_relaxed );
+                        return std::numeric_limits<double>::infinity();
+                    }
 
                     const Vector3 r0  = reference_positions.row( i ) - reference_positions.row( j );
                     const Vector3 d0  = mic( r0, cell, pbc );
@@ -298,11 +314,11 @@ public:
                     return abs_x;
                 };
 
-                auto red = [&]( auto & correction_max_bucket, const auto & correction_max_thread ) {
-                    correction_max_bucket = std::max( correction_max_bucket, correction_max_thread );
-                };
-
-                const double correction_max_bucket = Backend::transform_reduce<double>( bucket.size(), cb, red );
+                const double correction_max_bucket = Backend::transform_max( bucket.size(), cb );
+                if( invalid_mass.load( std::memory_order_relaxed ) )
+                {
+                    throw std::invalid_argument( "Constrained atoms must have finite, positive masses." );
+                }
                 if( !std::isfinite( correction_max_bucket ) )
                 {
                     throw std::runtime_error( "Constraint correction is singular or non-finite." );
@@ -332,9 +348,10 @@ public:
         const Eigen::Ref<Vectorfield> positions, Eigen::Ref<Vectorfield> adjusted_velocities,
         const Eigen::Ref<Scalarfield> masses, const Matrix3 & cell, const std::array<bool, 3> & pbc )
     {
-        validate_configuration();
-        validate_state( positions, adjusted_velocities, masses );
+        validate_solver_parameters();
+        validate_state_shapes( positions, adjusted_velocities, masses );
         iteration = 0;
+        std::atomic<bool> invalid_mass{ false };
         for( int current_iteration = 0; current_iteration < maxiter; ++current_iteration )
         {
             double correction_max{ 0.0 };
@@ -352,6 +369,14 @@ public:
                     const double mj   = masses[j];
                     const double dij  = pair.dij; // desired constrained bond length
                     const double dij2 = dij * dij;
+
+                    // As in adjust_positions, fold the mutable-mass validation into the
+                    // parallel constraint pass so validation does not serialize the solve.
+                    if( !std::isfinite( mi ) || !std::isfinite( mj ) || mi <= 0.0 || mj <= 0.0 )
+                    {
+                        invalid_mass.store( true, std::memory_order_relaxed );
+                        return std::numeric_limits<double>::infinity();
+                    }
 
                     const Vector3 rij = mic( positions.row( i ) - positions.row( j ), cell, pbc );
                     const Vector3 vij = adjusted_velocities.row( i ) - adjusted_velocities.row( j );
@@ -382,11 +407,11 @@ public:
                     return abs_x;
                 };
 
-                auto red = [&]( auto & correction_max_bucket, const auto & correction_max_thread ) {
-                    correction_max_bucket = std::max( correction_max_bucket, correction_max_thread );
-                };
-
-                const double correction_max_bucket = Backend::transform_reduce<double>( bucket.size(), cb, red );
+                const double correction_max_bucket = Backend::transform_max( bucket.size(), cb );
+                if( invalid_mass.load( std::memory_order_relaxed ) )
+                {
+                    throw std::invalid_argument( "Constrained atoms must have finite, positive masses." );
+                }
                 if( !std::isfinite( correction_max_bucket ) )
                 {
                     throw std::runtime_error( "Velocity constraint correction is non-finite." );

@@ -83,12 +83,11 @@ export OMP_NUM_THREADS=2
 To measure OpenMP scaling directly, run:
 
 ```bash
-OMP_PROC_BIND=close OMP_PLACES=cores \
-    python benchmarks/openmp_scaling.py --pairs 100000 --threads 1 2 4 8
+python benchmarks/openmp_scaling.py
 ```
 
-The benchmark times position and velocity constraints separately and reports
-runtime, speedup, parallel efficiency, and constrained-pair sweeps per second.
+The number of constraints, repeats, and thread counts can be changed at the top
+of the script.
 
 ## Known bugs
 
