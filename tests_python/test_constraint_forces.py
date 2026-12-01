@@ -68,8 +68,8 @@ def run(atoms):
         atoms, forces, dt=DT, apply_constraint=True
     )
 
-    scaled_virial = fixi_constraint.rattle.get_scaled_virial()
-    virial = fixi_constraint.get_virial(DT)
+    scaled_virial = np.trace(fixi_constraint.rattle.get_scaled_virial())
+    virial = np.trace(fixi_constraint.get_virial(DT))
 
     constraint_forces = fixi_constraint.rattle.get_constraint_forces(len(atoms))
     adjusted_positions_constrained = atoms.get_positions()
