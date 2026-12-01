@@ -29,7 +29,7 @@ def velocity_verlet_step(
 
 
 def check(atoms):
-    fixi_constraint = atoms._get_constraints()[0]
+    fixi_constraint = atoms.constraints[0]
 
     hij_max, hij_max_v = check_constraints(
         fixi_constraint.fixi_pairs,
@@ -48,7 +48,7 @@ def run(atoms):
     atoms_copy.calc = atoms.calc
 
     DT = 0.5
-    fixi_constraint = atoms._get_constraints()[0]
+    fixi_constraint = atoms.constraints[0]
 
     # Apply the constraint and calculate the constraint forces using fixi
     forces = atoms.get_forces(apply_constraint=False)

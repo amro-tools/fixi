@@ -1,3 +1,4 @@
+from ase.constraints import FixCom
 from ase.units import fs
 from ase.md.langevin import Langevin
 from ase.optimize.fire2 import FIRE2
@@ -5,7 +6,7 @@ from pyfixi import check_constraints
 
 
 def check(atoms):
-    fixi_constraint = atoms._get_constraints()[0]
+    fixi_constraint = atoms.constraints[0]
 
     hij_max, hij_max_v = check_constraints(
         fixi_constraint.fixi_pairs,
@@ -26,6 +27,7 @@ def test_ase_constraints_nvt(water_system):
     friction = 0.5
 
     atoms = water_system
+    atoms.set_constraint([*atoms.constraints, FixCom()])
 
     dt = 1 * fs
 
@@ -34,6 +36,7 @@ def test_ase_constraints_nvt(water_system):
         timestep=dt,
         temperature_K=temperature,
         friction=friction,
+        fixcm=False,
         logfile=logfile,
     )
 
